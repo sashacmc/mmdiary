@@ -46,7 +46,7 @@ dependencies = [
 	"notion",
 	"progressbar2",
 	"python-telegram-bot",
-	"openai-whisper",
+	"openai>=1.0.0",
 	"photo_importer",
 	"mixvideoconcat",
 	"dailymotion",

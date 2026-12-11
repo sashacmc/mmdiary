@@ -36,10 +36,52 @@ Example for Debian-based systems:
 sudo apt install ffmpeg
 ```
 
-### cuda (optional)
+### Speech Recognition Backend (choose one)
 
-It will makes transcription much faster
+#### Option 1: speaches (recommended)
 
+A fast OpenAI-compatible speech recognition server. Run it via Docker:
+
+```bash
+docker run -d --name speaches \
+  -p 8100:8100 \
+  -e UVICORN_PORT=8100 \
+  -e WHISPER__INFERENCE_DEVICE=cuda \
+  -e PRELOAD_MODELS='["Systran/faster-whisper-medium"]' \
+  --gpus all \
+  speaches:cuda-12.2
+```
+
+Or without GPU:
+
+```bash
+docker run -d --name speaches \
+  -p 8100:8100 \
+  -e UVICORN_PORT=8100 \
+  -e PRELOAD_MODELS='["Systran/faster-whisper-medium"]' \
+  speaches
+```
+
+Set the backend and server URL:
+```bash
+export MMDIARY_TRANSCRIBE_BACKEND="openai"
+export MMDIARY_TRANSCRIBE_SERVER_URL="http://localhost:8100"
+```
+
+#### Option 2: local whisper
+
+Install the `openai-whisper` Python package:
+
+```bash
+pip install openai-whisper
+```
+
+Set the backend:
+```bash
+export MMDIARY_TRANSCRIBE_BACKEND="whisper"
+```
+
+CUDA will make local whisper transcription significantly faster:
 https://docs.nvidia.com/cuda/cuda-installation-guide-linux/
 
 ### photo-importer (optional)
@@ -98,7 +140,11 @@ Ensure you set the necessary environment variables:
 - `MMDIARY_YOUTUBE_TOKEN`: Path to `token.json` (see below)
 - `MMDIARY_DAILYMOTION_ACCOUNTS`: Path to Dailymotion accounts configuration (see below)
 - `MMDIARY_NOTION_AUDIO_DB_ID`: Notion Audio DB ID (see below)
-- `MMDIARY_NOTION_VIDEO_DB_ID`: Notion Video DB ID (see below) 
+- `MMDIARY_NOTION_VIDEO_DB_ID`: Notion Video DB ID (see below)
+- `MMDIARY_TRANSCRIBE_BACKEND`: Transcription backend — `openai` (default, requires speaches or compatible server) or `whisper` (local inference)
+- `MMDIARY_TRANSCRIBE_MODEL`: Model name (default: `medium`). For `openai`: short names map to `Systran/faster-whisper-<name>` or full HuggingFace ID. For `whisper`: standard names (tiny, base, small, medium, large).
+- `MMDIARY_TRANSCRIBE_LANGUAGE`: Language for transcription (default: `ru`)
+- `MMDIARY_TRANSCRIBE_SERVER_URL`: OpenAI-compatible server URL (default: `http://localhost:8100`), used with `openai` backend only
 
 
 Example:
@@ -117,6 +163,10 @@ export MMDIARY_YOUTUBE_TOKEN="~/.mmdiary/token.json"
 export MMDIARY_DAILYMOTION_ACCOUNTS="~/.mmdiary/dailymotion_accounts.json"
 export MMDIARY_NOTION_AUDIO_DB_ID="7da1480baa9f565198d3fa54c49b1b23"
 export MMDIARY_NOTION_VIDEO_DB_ID="25225aac51ea5cf0bcc74f8c225fbb63"
+export MMDIARY_TRANSCRIBE_BACKEND="openai"
+export MMDIARY_TRANSCRIBE_MODEL="medium"
+export MMDIARY_TRANSCRIBE_LANGUAGE="ru"
+export MMDIARY_TRANSCRIBE_SERVER_URL="http://localhost:8100"
 ```
 
 ## Notion Setup

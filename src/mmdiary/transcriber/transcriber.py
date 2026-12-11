@@ -17,24 +17,101 @@ DESCRIPTION = """
 Transcribes audio/video file(s).
 Result will be saved to json file along with the original file.
 Optional environment variables:
-    MMDIARY_TRANSCRIBE_MODEL - Transcribe model (default: "medium")
-        See details: https://github.com/openai/whisper?tab=readme-ov-file#available-models-and-languages
+    MMDIARY_TRANSCRIBE_BACKEND - Transcription backend: "openai" (default) or "whisper" (local)
+    MMDIARY_TRANSCRIBE_MODEL - Transcribe model name (default: "medium")
+        For openai: short names mapped to Systran/faster-whisper-<name>, or full HuggingFace ID.
+            See: https://huggingface.co/Systran
+        For whisper: standard model names (tiny, base, small, medium, large).
     MMDIARY_TRANSCRIBE_LANGUAGE - Transcribe language (default: "ru")
+    MMDIARY_TRANSCRIBE_SERVER_URL - OpenAI-compatible server URL (default: "http://localhost:8100"), openai backend only
 """
+
+
+def _openai_model_id(model: str) -> str:
+    if "/" in model:
+        return model
+    return f"Systran/faster-whisper-{model}"
+
+
+class _OpenAIBackend:
+    def __init__(self, model, language):
+        from openai import OpenAI
+
+        server_url = os.getenv("MMDIARY_TRANSCRIBE_SERVER_URL", "http://localhost:8100")
+        logging.info("OpenAI backend initialization (server: %s)...", server_url)
+        self.__client = OpenAI(base_url=f"{server_url}/v1", api_key="not-needed")
+        self.__model = _openai_model_id(model)
+        self.__language = language
+        logging.info("OpenAI backend inited (model: %s)", self.__model)
+
+    @property
+    def model_name(self):
+        return self.__model
+
+    def __to_text(self, res):
+        if res.segments:
+            return "\n".join([s["text"].strip() for s in res.segments])
+        return res.text.strip() if res.text else ""
+
+    def __duration(self, res):
+        if hasattr(res, 'duration') and res.duration:
+            return res.duration
+        if res.segments:
+            return res.segments[-1]["end"]
+        return 0
+
+    def transcribe(self, file):
+        with open(file.name(), "rb") as f:
+            res = self.__client.audio.transcriptions.create(
+                model=self.__model,
+                file=f,
+                language=self.__language,
+                response_format="verbose_json",
+            )
+        return self.__to_text(res), self.__duration(res)
+
+
+class _WhisperBackend:
+    def __init__(self, model, language):
+        import whisper
+
+        logging.info("Whisper backend initialization...")
+        self.__model_obj = whisper.load_model(model)
+        self.__model = "whisper/" + model
+        self.__language = language
+        logging.info("Whisper backend inited (model: %s)", self.__model)
+
+    @property
+    def model_name(self):
+        return self.__model
+
+    def __to_text(self, res):
+        if "segments" in res:
+            return "\n".join([s.get("text", "").strip() for s in res["segments"]])
+        return ""
+
+    def __duration(self, res):
+        if "segments" in res and len(res["segments"]) > 0:
+            return res["segments"][-1]["end"]
+        return 0
+
+    def transcribe(self, file):
+        res = self.__model_obj.transcribe(file.name(), language=self.__language)
+        return self.__to_text(res), self.__duration(res)
+
+
+def _create_backend(model, language):
+    backend = os.getenv("MMDIARY_TRANSCRIBE_BACKEND", "openai").lower()
+    logging.info("Using transcription backend: %s", backend)
+    if backend == "whisper":
+        return _WhisperBackend(model, language)
+    return _OpenAIBackend(model, language)
 
 
 class Transcriber:
     def __init__(self, model, language):
-        import whisper
-
-        logging.info("Transcriber initialization...")
-        self.__model = whisper.load_model(model)
-        self.__modelname = "whisper/" + model
+        self.__backend = _create_backend(model, language)
         self.__language = language
-        logging.info("Transcriber inited")
-
-    def __transcribe(self, file):
-        return self.__model.transcribe(file.name(), language=self.__language)
 
     def __extract_caption(self, text):
         res = ""
@@ -45,17 +122,6 @@ class Transcriber:
                 if ch in ('\n', '.', '?', '!', ';'):
                     break
         return res.strip()
-
-    def __to_text(self, res):
-        if "segments" in res:
-            return "\n".join([s.get("text", "").strip() for s in res["segments"]])
-        return ""
-
-    def __duration(self, res):
-        if "segments" in res:
-            if len(res["segments"]) > 0:
-                return res["segments"][-1]["end"]
-        return 0
 
     def process(self, file):
         logging.info("Process file: %s", file)
@@ -70,17 +136,16 @@ class Transcriber:
             logging.info("Not audio file, skip")
             return
 
-        res = self.__transcribe(file)
-        text = self.__to_text(res)
+        text, duration = self.__backend.transcribe(file)
         text = check_text(text, self.__language)
 
         cont = {
             "caption": self.__extract_caption(text),
             "text": text,
-            "model": self.__modelname,
+            "model": self.__backend.model_name,
             "type": tp,
             "source": os.path.split(file.name())[1],
-            "duration": self.__duration(res),
+            "duration": duration,
             "recordtime": prop.time().strftime(TIME_OUT_FORMAT) if prop.time() is not None else "",
             "processtime": datetime.now().strftime(TIME_OUT_FORMAT),
         }
