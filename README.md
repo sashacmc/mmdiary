@@ -145,6 +145,9 @@ Ensure you set the necessary environment variables:
 - `MMDIARY_TRANSCRIBE_MODEL`: Model name (default: `medium`). For `openai`: short names map to `Systran/faster-whisper-<name>` or full HuggingFace ID. For `whisper`: standard names (tiny, base, small, medium, large).
 - `MMDIARY_TRANSCRIBE_LANGUAGE`: Language for transcription (default: `ru`)
 - `MMDIARY_TRANSCRIBE_SERVER_URL`: OpenAI-compatible server URL (default: `http://localhost:8100`), used with `openai` backend only
+- `MMDIARY_TRANSCRIBE_TIMEOUT`: Positive finite request read/write timeout in seconds (default: `3600`), including server queue wait; connection timeout is 10 seconds. With the single-worker Speaches audio queue, this client shares FIFO processing with the speech bot. Requests are queued in server memory, not persisted across restarts.
+
+The OpenAI transcription backend accepts both legacy dictionary segments and typed SDK segment objects.
 
 
 Example:

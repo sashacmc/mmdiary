@@ -3,6 +3,7 @@
 
 import argparse
 import logging
+import math
 import os
 from datetime import datetime
 
@@ -24,6 +25,7 @@ Optional environment variables:
         For whisper: standard model names (tiny, base, small, medium, large).
     MMDIARY_TRANSCRIBE_LANGUAGE - Transcribe language (default: "ru")
     MMDIARY_TRANSCRIBE_SERVER_URL - OpenAI-compatible server URL (default: "http://localhost:8100"), openai backend only
+    MMDIARY_TRANSCRIBE_TIMEOUT - Request read/write timeout in seconds, including server queue wait (default: 3600)
 """
 
 
@@ -35,11 +37,18 @@ def _openai_model_id(model: str) -> str:
 
 class _OpenAIBackend:
     def __init__(self, model, language):
-        from openai import OpenAI
+        from openai import OpenAI, Timeout
 
         server_url = os.getenv("MMDIARY_TRANSCRIBE_SERVER_URL", "http://localhost:8100")
         logging.info("OpenAI backend initialization (server: %s)...", server_url)
-        self.__client = OpenAI(base_url=f"{server_url}/v1", api_key="not-needed")
+        timeout = float(os.getenv("MMDIARY_TRANSCRIBE_TIMEOUT", "3600"))
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("MMDIARY_TRANSCRIBE_TIMEOUT must be a positive finite number")
+        self.__client = OpenAI(
+            base_url=f"{server_url.rstrip('/')}/v1",
+            api_key="not-needed",
+            timeout=Timeout(timeout, connect=10.0),
+        )
         self.__model = _openai_model_id(model)
         self.__language = language
         logging.info("OpenAI backend inited (model: %s)", self.__model)
@@ -48,16 +57,29 @@ class _OpenAIBackend:
     def model_name(self):
         return self.__model
 
+    @staticmethod
+    def __segment_field(segment, name, default=None):
+        # Older SDKs return dictionaries; newer SDKs return typed objects.
+        if isinstance(segment, dict):
+            return segment.get(name, default)
+        return getattr(segment, name, default)
+
     def __to_text(self, res):
-        if res.segments:
-            return "\n".join([s["text"].strip() for s in res.segments])
-        return res.text.strip() if res.text else ""
+        segments = getattr(res, "segments", None)
+        if segments:
+            return "\n".join(
+                (self.__segment_field(segment, "text", "") or "").strip()
+                for segment in segments
+            )
+        return (getattr(res, "text", None) or "").strip()
 
     def __duration(self, res):
-        if hasattr(res, 'duration') and res.duration:
-            return res.duration
-        if res.segments:
-            return res.segments[-1]["end"]
+        duration = getattr(res, "duration", None)
+        if duration:
+            return duration
+        segments = getattr(res, "segments", None)
+        if segments:
+            return self.__segment_field(segments[-1], "end", 0) or 0
         return 0
 
     def transcribe(self, file):
@@ -73,7 +95,8 @@ class _OpenAIBackend:
 
 class _WhisperBackend:
     def __init__(self, model, language):
-        import whisper
+        # Optional backend: installed separately from the OpenAI client.
+        import whisper  # pylint: disable=import-error
 
         logging.info("Whisper backend initialization...")
         self.__model_obj = whisper.load_model(model)
